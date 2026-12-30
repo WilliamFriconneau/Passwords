@@ -867,7 +867,7 @@ impl KeyManager {
             }
         }
 
-        // 2. systemd-creds strictly with --with-key=tpm2
+        // 2. systemd-creds, TPM2-bound (user scope)
         if let Ok((blob, user_scope)) = systemd_creds_encrypt_tpm2(key) {
             let env = TpmEnvelope::SystemdCreds {
                 version: 1,
@@ -1115,10 +1115,18 @@ pub fn tpm2_seal_available() -> bool {
         return true;
     }
     if command_exists("systemd-creds") {
-        // Strictly check --with-key=tpm2 (never silently accept host-only key).
+        // Require a TPM2-bound key (never silently accept a host-only key).
         if run_cmd_with_stdin(
             "systemd-creds",
-            &["--user", "encrypt", "--with-key=tpm2", "--name=icp-probe", "-", "-"],
+            &[
+                "--no-ask-password",
+                "--user",
+                "encrypt",
+                "--with-key=host+tpm2",
+                "--name=icp-probe",
+                "-",
+                "-",
+            ],
             b"probe",
         )
         .is_ok()
@@ -1255,40 +1263,31 @@ fn systemd_creds_encrypt_tpm2(key: &[u8]) -> Result<(Vec<u8>, bool)> {
             message: "systemd-creds not installed".into(),
         });
     }
-    if let Ok(blob) = run_cmd_with_stdin(
-        "systemd-creds",
-        &[
-            "--user",
-            "encrypt",
-            "--with-key=tpm2",
-            "--name=icp-master-key",
-            "-",
-            "-",
-        ],
-        key,
-    ) {
-        return Ok((blob, true));
-    }
+    // User scope only: the system scope needs a polkit authentication, which a
+    // background service cannot answer (each attempt counts as a failed login).
+    // User-scoped credentials do not accept `tpm2` alone, hence `host+tpm2`.
     let blob = run_cmd_with_stdin(
         "systemd-creds",
         &[
+            "--no-ask-password",
+            "--user",
             "encrypt",
-            "--with-key=tpm2",
+            "--with-key=host+tpm2",
             "--name=icp-master-key",
             "-",
             "-",
         ],
         key,
     )?;
-    Ok((blob, false))
+    Ok((blob, true))
 }
 
 fn systemd_creds_decrypt(blob: &[u8], user_scope: bool) -> Result<Vec<u8>> {
-    let args: Vec<&str> = if user_scope {
-        vec!["--user", "decrypt", "--name=icp-master-key", "-", "-"]
-    } else {
-        vec!["decrypt", "--name=icp-master-key", "-", "-"]
-    };
+    let mut args = vec!["--no-ask-password"];
+    if user_scope {
+        args.push("--user");
+    }
+    args.extend(["decrypt", "--name=icp-master-key", "-", "-"]);
     run_cmd_with_stdin("systemd-creds", &args, blob)
 }
 

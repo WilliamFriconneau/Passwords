@@ -12,8 +12,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use icp_client::anisette::AnisetteClient;
-use icp_client::gsa::{GsaClient, extract_pet};
-use icp_client::icloud::{extract_webservices, fetch_account_settings, login_mobileme, plist_to_json};
+use icp_client::gsa::{GsaClient, PetInfo, extract_pet};
+use icp_client::icloud::{
+    MobileMeLogin, extract_webservices, fetch_account_settings, login_mobileme, plist_to_json,
+};
 use icp_client::octagon::{OctagonClient, RecoverableBottle, ensure_peer_identity};
 use icp_client::ClientError;
 use icp_vault::hardening::ensure_private_dir;
@@ -281,6 +283,7 @@ impl DaemonState {
             "version": env!("CARGO_PKG_VERSION"),
             "logged_in": logged_in,
             "account": account,
+            "has_saved_password": session.as_ref().is_some_and(|s| s.password.is_some()),
             "joined": joined,
             "syncing": self.syncing,
             "last_sync_ts": rl.last_success as i64,
@@ -914,6 +917,38 @@ async fn handle_fido2_remove(req: &Value, state: &Arc<Mutex<DaemonState>>) -> Va
 
 // ── Sync orchestration ──────────────────────────────────────────────────────
 
+async fn sync_once(
+    session: &mut Session,
+    device: &icp_vault::store::DeviceIdentity,
+    paths: &IcpPaths,
+) -> Result<(CredentialStore, PasskeyStore), ClientError> {
+    let anisette = AnisetteClient::from_env()?;
+    // Refresh account settings / cloudKitToken first if needed.
+    if let Ok(settings) = fetch_account_settings(session, device, &anisette).await {
+        let ws = extract_webservices(&settings);
+        if !ws.is_empty() {
+            session.webservices = ws;
+        }
+        if let Some(tokens) = settings.get("tokens").and_then(|v| v.as_dictionary()) {
+            let mut mme_obj = session
+                .mme
+                .as_ref()
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default();
+            mme_obj.insert("tokens".into(), plist_to_json(&plist::Value::Dictionary(tokens.clone())));
+            session.mme = Some(Value::Object(mme_obj));
+        }
+    }
+
+    let oct = OctagonClient::connect(&mut *session, device, &anisette).await?;
+    let km = KeyManager::new(paths.clone());
+    let io = VaultIo::new(&km);
+    let outcome = oct.sync_and_decrypt(session, &io, true).await?;
+    let _ = io.save_session(session);
+    Ok((outcome.credentials, outcome.passkeys))
+}
+
 pub async fn perform_sync(
     state: &Arc<Mutex<DaemonState>>,
     force: bool,
@@ -948,31 +983,15 @@ pub async fn perform_sync(
     };
 
     let sync_result: Result<(Session, CredentialStore, PasskeyStore), ClientError> = async {
-        let anisette = AnisetteClient::from_env()?;
-        // Refresh account settings / cloudKitToken first if needed.
-        if let Ok(settings) = fetch_account_settings(&session, &device, &anisette).await {
-            let ws = extract_webservices(&settings);
-            if !ws.is_empty() {
-                session.webservices = ws;
-            }
-            if let Some(tokens) = settings.get("tokens").and_then(|v| v.as_dictionary()) {
-                let mut mme_obj = session
-                    .mme
-                    .as_ref()
-                    .and_then(|v| v.as_object())
-                    .cloned()
-                    .unwrap_or_default();
-                mme_obj.insert("tokens".into(), plist_to_json(&plist::Value::Dictionary(tokens.clone())));
-                session.mme = Some(Value::Object(mme_obj));
-            }
+        let mut result = sync_once(&mut session, &device, &paths).await;
+        if let Err(e) = &result
+            && e.is_auth_error()
+            && renew_tokens(&mut session, &device, &paths).await
+        {
+            result = sync_once(&mut session, &device, &paths).await;
         }
-
-        let oct = OctagonClient::connect(&mut session, &device, &anisette).await?;
-        let km = KeyManager::new(paths.clone());
-        let io = VaultIo::new(&km);
-        let outcome = oct.sync_and_decrypt(&mut session, &io, true).await?;
-        let _ = io.save_session(&session);
-        Ok((session, outcome.credentials, outcome.passkeys))
+        let (credentials, passkeys) = result?;
+        Ok((session, credentials, passkeys))
     }
     .await;
 
@@ -1004,18 +1023,44 @@ pub async fn perform_sync(
 
 // ── Interactive Login / 2FA / Escrow Join / Logout ──────────────────────────
 
+/// True when Apple refused the credentials themselves, not a network or service fault.
+fn is_password_rejection(e: &ClientError) -> bool {
+    matches!(e, ClientError::Gsa(m) if m.contains("complete failed"))
+}
+
+async fn forget_saved_password(state: &Arc<Mutex<DaemonState>>) {
+    let st = state.lock().await;
+    let io = st.io();
+    if let Ok(Some(mut session)) = io.load_session() {
+        session.password = None;
+        let _ = io.save_session(&session);
+    }
+}
+
 async fn handle_login_start(req: &Value, state: &Arc<Mutex<DaemonState>>) -> Value {
-    let apple_id = req
+    let mut apple_id = req
         .get("apple_id")
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .trim()
         .to_string();
-    let password = req
+    let mut password = req
         .get("password")
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
+    let mut used_saved = false;
+    if password.is_empty() {
+        let session = state.lock().await.io().load_session().ok().flatten();
+        if let Some(s) = session
+            && let Some(saved) = s.password
+            && (apple_id.is_empty() || apple_id.eq_ignore_ascii_case(&s.username))
+        {
+            apple_id = s.username;
+            password = saved;
+            used_saved = true;
+        }
+    }
     if apple_id.is_empty() || password.is_empty() {
         return json!({ "ok": false, "state": "error", "error": "Apple ID and password are required" });
     }
@@ -1072,7 +1117,13 @@ async fn handle_login_start(req: &Value, state: &Arc<Mutex<DaemonState>>) -> Val
             })
         }
         Ok(res) => finish_post_gsa(&apple_id, &password, &res.spd, &paths, &device, &anisette, state).await,
-        Err(e) => json!({ "ok": false, "state": "error", "error": e.to_string() }),
+        Err(e) => {
+            // Never replay a password Apple refused: repeated failures lock the account.
+            if used_saved && is_password_rejection(&e) {
+                forget_saved_password(state).await;
+            }
+            json!({ "ok": false, "state": "error", "error": e.to_string() })
+        }
     }
 }
 
@@ -1128,6 +1179,67 @@ async fn handle_login_2fa(req: &Value, state: &Arc<Mutex<DaemonState>>) -> Value
     }
 }
 
+fn apply_tokens(session: &mut Session, pet_info: &PetInfo, mm: &MobileMeLogin) {
+    session.dsid = pet_info.dsid.clone();
+    session.dsid_numeric = Some(Value::String(mm.dsid.clone()));
+    session.pet = pet_info.pet.clone();
+    session.pet_expiry = pet_info.expiry_ms.map(|m| m as f64);
+    session.logged_in_at = Some(now_unix());
+
+    let mut mme_map = Map::new();
+    mme_map.insert("dsid".into(), Value::String(mm.dsid.clone()));
+    mme_map.insert("mmeAuthToken".into(), Value::String(mm.mme_auth_token.clone()));
+    if let Some(tokens) = mm.service_data.get("tokens") {
+        mme_map.insert("tokens".into(), plist_to_json(tokens));
+    }
+    session.mme = Some(Value::Object(mme_map));
+}
+
+/// Renew expired tokens with the stored password. Returns false when the user has to act.
+async fn renew_tokens(
+    session: &mut Session,
+    device: &icp_vault::store::DeviceIdentity,
+    paths: &IcpPaths,
+) -> bool {
+    let Some(password) = session.password.clone() else {
+        return false;
+    };
+    let Ok(anisette) = AnisetteClient::from_env() else {
+        return false;
+    };
+    let gsa = GsaClient::new(device, &anisette);
+    let res = match gsa.authenticate_or_2fa(&session.username, &password).await {
+        Ok(res) => res,
+        Err(e) => {
+            if is_password_rejection(&e) {
+                session.password = None;
+                let _ = VaultIo::new(&KeyManager::new(paths.clone())).save_session(session);
+            }
+            tracing::warn!("automatic sign-in failed: {e}");
+            return false;
+        }
+    };
+    let Ok(pet_info) = extract_pet(&res.spd) else {
+        return false;
+    };
+    let Ok(mm) = login_mobileme(
+        &session.username,
+        &pet_info.pet,
+        &pet_info.dsid,
+        &device.device_id,
+        device,
+        &anisette,
+    )
+    .await
+    else {
+        return false;
+    };
+    apply_tokens(session, &pet_info, &mm);
+    VaultIo::new(&KeyManager::new(paths.clone()))
+        .save_session(session)
+        .is_ok()
+}
+
 async fn finish_post_gsa(
     apple_id: &str,
     password: &str,
@@ -1159,19 +1271,8 @@ async fn finish_post_gsa(
     let io = VaultIo::new(&km);
     let mut session = io.load_session().ok().flatten().unwrap_or_default();
     session.username = apple_id.to_string();
-    session.dsid = pet_info.dsid.clone();
-    session.dsid_numeric = Some(Value::String(mm.dsid.clone()));
-    session.pet = pet_info.pet.clone();
-    session.pet_expiry = pet_info.expiry_ms.map(|m| m as f64);
-    session.logged_in_at = Some(now_unix());
-
-    let mut mme_map = Map::new();
-    mme_map.insert("dsid".into(), Value::String(mm.dsid.clone()));
-    mme_map.insert("mmeAuthToken".into(), Value::String(mm.mme_auth_token.clone()));
-    if let Some(tokens) = mm.service_data.get("tokens") {
-        mme_map.insert("tokens".into(), plist_to_json(tokens));
-    }
-    session.mme = Some(Value::Object(mme_map));
+    session.password = Some(password.to_string());
+    apply_tokens(&mut session, &pet_info, &mm);
 
     if let Ok(settings) = fetch_account_settings(&session, device, anisette).await {
         session.webservices = extract_webservices(&settings);
@@ -1264,6 +1365,22 @@ async fn finish_post_gsa(
     })
 }
 
+/// Turn the raw escrow failure into something a person can act on.
+fn describe_join_error(detail: &str) -> String {
+    if !detail.contains("escrowproxy/recover HTTP") {
+        return detail.to_string();
+    }
+    let code = detail
+        .split_once("\"status\": String(\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(code, _)| format!(" (code {code})"))
+        .unwrap_or_default();
+    format!(
+        "Apple refused the recovery{code}. The passcode may be wrong, or Apple's service failed. \
+         Do not retry repeatedly: the device record is destroyed after 10 failed attempts."
+    )
+}
+
 async fn handle_login_passcode(req: &Value, state: &Arc<Mutex<DaemonState>>) -> Value {
     let passcode = req
         .get("passcode")
@@ -1352,7 +1469,9 @@ async fn handle_login_passcode(req: &Value, state: &Arc<Mutex<DaemonState>>) -> 
         )
         .await;
     if let Err(e) = join_res {
-        return json!({ "ok": false, "state": "needs_passcode", "error": e.to_string() });
+        let detail = e.to_string();
+        tracing::warn!("keychain join failed: {detail}");
+        return json!({ "ok": false, "state": "needs_passcode", "error": describe_join_error(&detail) });
     }
 
     let km = KeyManager::new(paths.clone());
@@ -2020,6 +2139,14 @@ mod tests {
     use super::*;
     use icp_crypto::passkey::generate_x963_p256_key;
     use icp_vault::hw_security::BackendKind;
+
+    #[test]
+    fn escrow_failure_is_readable() {
+        let raw = r#"escrow gate error: escrowproxy/recover HTTP 500 Internal Server Error: {"version": Integer(1), "status": String("-6459"), "message": String("x")}"#;
+        let msg = describe_join_error(raw);
+        assert!(msg.starts_with("Apple refused the recovery (code -6459)."), "{msg}");
+        assert_eq!(describe_join_error("other"), "other");
+    }
 
     #[tokio::test]
     async fn unix_socket_rpc_end_to_end() {

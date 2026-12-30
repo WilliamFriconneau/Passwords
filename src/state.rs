@@ -178,6 +178,8 @@ pub struct PasswordsApp {
     pub selected_bottle: usize,
     pub confirm_escrow: bool,
     pub onboarding_busy: bool,
+    /// The stored password is tried once per launch, never in a loop.
+    saved_sign_in_tried: bool,
     pub onboarding_message: String,
     pub onboarding_error: Option<String>,
 
@@ -274,6 +276,7 @@ impl PasswordsApp {
             selected_bottle: 0,
             confirm_escrow: false,
             onboarding_busy: false,
+            saved_sign_in_tried: false,
             onboarding_message: String::new(),
             onboarding_error: None,
             unlock_busy: false,
@@ -791,7 +794,8 @@ impl PasswordsApp {
         }
         let apple_id = self.apple_id.text.trim().to_owned();
         let password = self.apple_password.expose_secret(|s| s.to_owned());
-        if apple_id.is_empty() || password.is_empty() {
+        let use_saved = password.is_empty() && self.status.has_saved_password;
+        if !use_saved && (apple_id.is_empty() || password.is_empty()) {
             self.onboarding_error =
                 Some("Enter both your Apple Account email and password.".into());
             self.dirty = true;
@@ -1272,6 +1276,11 @@ impl PasswordsApp {
                 }
                 if !st.logged_in || !st.joined {
                     self.screen = Screen::Onboarding;
+                    if st.has_saved_password && !self.saved_sign_in_tried {
+                        self.saved_sign_in_tried = true;
+                        self.apple_id = TextEdit::new(st.account.clone());
+                        self.submit_login_credentials();
+                    }
                 } else if st.locked || st.require_auth {
                     self.screen = Screen::Locked;
                 } else {

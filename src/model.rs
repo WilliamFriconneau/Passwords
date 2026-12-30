@@ -45,6 +45,8 @@ pub struct DaemonStatus {
     #[serde(default)]
     pub account: String,
     #[serde(default)]
+    pub has_saved_password: bool,
+    #[serde(default)]
     pub joined: bool,
     #[serde(default)]
     pub syncing: bool,
@@ -758,6 +760,7 @@ pub fn mock_vault_and_status() -> (DaemonStatus, VaultData) {
         ok: true,
         logged_in: true,
         account: "dj@icloud.com".into(),
+        has_saved_password: false,
         joined: true,
         syncing: false,
         last_sync_ts: now - 120,

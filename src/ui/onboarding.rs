@@ -34,7 +34,11 @@ pub fn onboarding_view(s: &PasswordsApp, t: Theme) -> El {
                 "ob-apple-pw",
                 "ob-apple-pw-in",
                 "Password",
-                "Required",
+                if s.status.has_saved_password {
+                    "Saved, leave empty to reuse"
+                } else {
+                    "Required"
+                },
                 &s.apple_password,
                 |s: &mut PasswordsApp| &mut s.apple_password,
                 Some(|s: &mut PasswordsApp, _tx: &mut Tx| s.submit_login_credentials()),
@@ -196,7 +200,8 @@ pub fn onboarding_view(s: &PasswordsApp, t: Theme) -> El {
                             s.confirm_escrow,
                             "Confirm device passcode",
                             t,
-                        ))
+                        )
+                        .on_press(|s: &mut PasswordsApp| s.confirm_escrow = !s.confirm_escrow))
                         .child(
                             label_wrap(
                                 "I understand Apple limits failed passcode attempts.",

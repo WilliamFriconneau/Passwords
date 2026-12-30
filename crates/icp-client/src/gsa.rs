@@ -107,7 +107,7 @@ impl<'a> GsaClient<'a> {
         let client = build_apple_oneshot_client(15)?;
         let resp = client
             .post(&self.endpoint)
-            .header("Content-Type", "text/x-xml-plist")
+            .header("Content-Type", "text/xml")
             .header("Accept", "*/*")
             .header("Connection", "close")
             .header("User-Agent", user_agent)
@@ -346,7 +346,7 @@ impl<'a> GsaClient<'a> {
     async fn twofa_headers(&self, dsid: &str, idms_token: &str) -> Result<HeaderMap> {
         let identity_token = B64.encode(format!("{dsid}:{idms_token}"));
         let mut map = BTreeMap::new();
-        map.insert("Content-Type".into(), "text/x-xml-plist".into());
+        map.insert("Content-Type".into(), "text/xml".into());
         map.insert("User-Agent".into(), self.anisette.user_agent().await?);
         map.insert("Accept".into(), "text/x-xml-plist".into());
         map.insert("Accept-Language".into(), "en-us".into());

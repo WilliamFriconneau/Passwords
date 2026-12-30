@@ -104,6 +104,10 @@ icp-keychaind upgrade-hw-key
 
 Your encrypted vault files (`session.enc`, `vault.enc`, `passkeys.enc`) remain untouched—only the 32-byte master key is re-sealed inside the TPM.
 
+## Stored Sign-In
+
+After a successful sign-in the Apple Account password is kept inside `session.enc`, sealed with the same master key as the vault, so expired tokens are renewed without typing it again. Any process running as your user can ask for that key, so treat your user session as trusted. Signing out erases it, and a password Apple refuses is forgotten immediately. Device passcodes are never stored.
+
 ## Safety Guards for iCloud Writes
 
 Every write to iCloud Keychain CKKS (`create_password`, `update_password`, `delete_password`, `create_passkey`, `delete_passkey`) is strictly guarded:

@@ -24,6 +24,13 @@ const ANISETTE_KEYS: &[&str] = &[
 
 const REUSE_TTL: Duration = Duration::from_secs(20);
 
+/// Identity of Apple's Windows client, for anisette servers backed by the
+/// Windows ADI (CoreADI64.dll). Those serve machine headers only, and Apple
+/// rejects a client whose platform differs from the ADI that signed them.
+const WINDOWS_CLIENT_INFO: &str =
+    "<PC> <Windows;6.2(0,0);9200> <com.apple.AuthKitWin/7.3 (com.apple.iCloud/15.10.0.39)>";
+const WINDOWS_USER_AGENT: &str = "com.apple.AuthKitWin/7.3";
+
 #[derive(Debug, Clone)]
 struct ClientIdentity {
     client_info: String,
@@ -87,6 +94,14 @@ impl AnisetteClient {
             .send()
             .await
             .map_err(|e| ClientError::Anisette(format!("failed to reach {endpoint}: {e}")))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            let id = ClientIdentity {
+                client_info: WINDOWS_CLIENT_INFO.to_string(),
+                user_agent: WINDOWS_USER_AGENT.to_string(),
+            };
+            *self.identity.lock().await = Some(id.clone());
+            return Ok(id);
+        }
         if !resp.status().is_success() {
             return Err(ClientError::Anisette(format!(
                 "{endpoint} returned HTTP {}",
