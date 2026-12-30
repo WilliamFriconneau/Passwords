@@ -54,7 +54,7 @@ pub fn run() -> i32 {
             }
         }
         Some("passkeys") => cmd_passkeys(&args[1..], &paths),
-        Some("export") => cmd_export(&paths),
+        Some("export") => cmd_export(&args[1..], &paths),
         Some("status") => cmd_status(&paths),
         Some("sync") => cmd_sync(&args[1..], &paths),
         Some("security-info") => cmd_security_info(&paths),
@@ -201,7 +201,12 @@ fn cmd_passkeys(args: &[String], paths: &IcpPaths) -> i32 {
 
 // ── Cirrus drop-in: `export` ────────────────────────────────────────────────
 
-fn cmd_export(paths: &IcpPaths) -> i32 {
+fn cmd_export(args: &[String], paths: &IcpPaths) -> i32 {
+    if !args.iter().any(|a| a == "--confirm-cleartext") {
+        eprintln!("error: export prints every password and TOTP secret in cleartext");
+        eprintln!("re-run with: icp-keychaind export --confirm-cleartext");
+        return 2;
+    }
     let km = KeyManager::new(paths.clone());
     let io = VaultIo::new(&km);
     let store = match io.load_vault() {
@@ -556,6 +561,6 @@ fn print_help() {
          \ticp-keychaind passkeys available           Check passkeys availability (Cirrus)\n\
          \ticp-keychaind passkeys list --rp-id RP     List matching passkeys (Cirrus)\n\
          \ticp-keychaind passkeys sign ...            Sign WebAuthn assertion (Cirrus)\n\
-         \ticp-keychaind export                       Export credentials JSON (Cirrus)"
+         \ticp-keychaind export --confirm-cleartext   Export credentials JSON in CLEARTEXT"
     );
 }

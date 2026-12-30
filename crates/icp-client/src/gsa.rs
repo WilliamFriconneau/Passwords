@@ -112,6 +112,10 @@ impl<'a> GsaClient<'a> {
             .header("Connection", "close")
             .header("User-Agent", user_agent)
             .header("X-MMe-Client-Info", client_info)
+            // Apple rejects GrandSlam requests that do not name the calling app. Values from
+            // https://github.com/Sank6/iCloud-Keychain-for-Linux/issues/36 (unconfirmed by Apple).
+            .header("X-Apple-Client-App-Name", "iCloud Passwords for Linux")
+            .header("X-Apple-I-Client-Bundle-Id", "org.icp.linux")
             .body(body)
             .send()
             .await

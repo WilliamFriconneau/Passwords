@@ -10,7 +10,7 @@ const NATIVE_HOST_NAME = "org.aurorasilicon.passwords";
 const PENDING_SAVE_TTL_MS = 3 * 60 * 1000;
 
 const DEFAULT_SETTINGS = Object.freeze({
-  passkeyBridgeEnabled: true,
+  passkeyBridgeEnabled: false,
   inlineAutofillEnabled: true,
   savePromptsEnabled: true,
 });
@@ -576,7 +576,7 @@ async function handleMessage(msg, sender) {
           totp: msg.totp || "",
           onlyTotp: Boolean(msg.onlyTotp),
           onlyPassword: Boolean(msg.onlyPassword),
-        });
+        }, { frameId: 0 });
         return resp || { ok: true };
       } catch (err) {
         return {

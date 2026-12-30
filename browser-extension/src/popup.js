@@ -9,7 +9,7 @@ const api = typeof globalThis.browser !== "undefined" ? globalThis.browser : glo
 const state = {
   status: null,
   settings: {
-    passkeyBridgeEnabled: true,
+    passkeyBridgeEnabled: false,
     inlineAutofillEnabled: true,
     savePromptsEnabled: true,
   },

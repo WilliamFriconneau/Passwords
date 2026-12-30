@@ -569,7 +569,17 @@ pub async fn dispatch(req: Value, state: &Arc<Mutex<DaemonState>>) -> Value {
     }
 }
 
+/// App lock: refuses the operation while the vault is locked, whatever the client sends.
+async fn locked_response(state: &Arc<Mutex<DaemonState>>) -> Option<Value> {
+    let mut st = state.lock().await;
+    st.maybe_idle_lock();
+    (st.config.require_auth_on_reveal && !st.unlocked).then(auth_required_json)
+}
+
 async fn handle_query(req: &Value, state: &Arc<Mutex<DaemonState>>) -> Value {
+    if let Some(locked) = locked_response(state).await {
+        return locked;
+    }
     let domain = req
         .get("domain")
         .or_else(|| req.get("url"))
@@ -1392,6 +1402,9 @@ async fn handle_logout(state: &Arc<Mutex<DaemonState>>) -> Value {
 // ── Guarded iCloud Write Operations ─────────────────────────────────────────
 
 async fn handle_create_password(req: &Value, state: &Arc<Mutex<DaemonState>>) -> Value {
+    if let Some(locked) = locked_response(state).await {
+        return locked;
+    }
     let domain = req.get("domain").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let username = req.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let password = req.get("password").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1489,6 +1502,9 @@ async fn handle_create_password(req: &Value, state: &Arc<Mutex<DaemonState>>) ->
 }
 
 async fn handle_update_password(req: &Value, state: &Arc<Mutex<DaemonState>>) -> Value {
+    if let Some(locked) = locked_response(state).await {
+        return locked;
+    }
     let uuid = req.get("uuid").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let expected_etag = req
         .get("expected_etag")
@@ -1603,6 +1619,9 @@ async fn handle_update_password(req: &Value, state: &Arc<Mutex<DaemonState>>) ->
 }
 
 async fn handle_delete_password(req: &Value, state: &Arc<Mutex<DaemonState>>) -> Value {
+    if let Some(locked) = locked_response(state).await {
+        return locked;
+    }
     let uuid = req.get("uuid").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let expected_domain = req
         .get("expected_domain")
@@ -1650,6 +1669,9 @@ async fn handle_delete_password(req: &Value, state: &Arc<Mutex<DaemonState>>) ->
 }
 
 async fn handle_create_passkey(req: &Value, state: &Arc<Mutex<DaemonState>>) -> Value {
+    if let Some(locked) = locked_response(state).await {
+        return locked;
+    }
     let rp_id = req
         .get("rp_id")
         .or_else(|| req.get("rpId"))
@@ -1745,6 +1767,9 @@ async fn handle_create_passkey(req: &Value, state: &Arc<Mutex<DaemonState>>) -> 
 }
 
 async fn handle_delete_passkey(req: &Value, state: &Arc<Mutex<DaemonState>>) -> Value {
+    if let Some(locked) = locked_response(state).await {
+        return locked;
+    }
     let uuid = req.get("uuid").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let expected_rp_id = req
         .get("expected_rp_id")
@@ -1794,6 +1819,9 @@ async fn handle_delete_passkey(req: &Value, state: &Arc<Mutex<DaemonState>>) -> 
 // ── Native Passkey RPCs & Hardware Key Upgrade ──────────────────────────────
 
 async fn handle_passkey_list(req: &Value, state: &Arc<Mutex<DaemonState>>) -> Value {
+    if let Some(locked) = locked_response(state).await {
+        return locked;
+    }
     let mut st = state.lock().await;
     st.maybe_idle_lock();
     if req
@@ -1827,6 +1855,9 @@ async fn handle_passkey_list(req: &Value, state: &Arc<Mutex<DaemonState>>) -> Va
 }
 
 async fn handle_passkey_sign(req: &Value, state: &Arc<Mutex<DaemonState>>) -> Value {
+    if let Some(locked) = locked_response(state).await {
+        return locked;
+    }
     let rp_id = req
         .get("rp_id")
         .or_else(|| req.get("rpId"))

@@ -28,10 +28,6 @@ use crate::model::{
 const SECRET_CLIPBOARD_TTL: Duration = Duration::from_secs(30);
 const TOAST_TTL: Duration = Duration::from_secs(3);
 
-fn default_true() -> bool {
-    true
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SavedPrefs {
     #[serde(default)]
@@ -40,7 +36,7 @@ pub struct SavedPrefs {
     pub accent: Accent,
     #[serde(default)]
     pub sort: SortMode,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub show_favicons: bool,
     #[serde(default)]
     pub window: Option<(i32, i32, u32, u32, bool)>,
@@ -52,7 +48,7 @@ impl Default for SavedPrefs {
             appearance: Appearance::System,
             accent: Accent::Blue,
             sort: SortMode::Alphabetical,
-            show_favicons: true,
+            show_favicons: false,
             window: None,
         }
     }
