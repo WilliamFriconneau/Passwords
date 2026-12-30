@@ -311,13 +311,11 @@ fn fetch_and_cache_icon(
     cache_dir: Option<&Path>,
     host: &str,
 ) -> Option<CachedFavicon> {
-    // 1. Direct high-res Apple touch icon (zero third-party contact)
-    // 2. High-res 128px PNG fallback for sites without an apple-touch-icon
-    // 3. DuckDuckGo ICO fallback
+    // Only the site itself is contacted: no third-party icon service learns
+    // which domains are stored in the vault.
     let candidates = [
         format!("https://{host}/apple-touch-icon.png"),
-        format!("https://www.google.com/s2/favicons?domain={host}&sz=128"),
-        format!("https://icons.duckduckgo.com/ip3/{host}.ico"),
+        format!("https://{host}/favicon.ico"),
     ];
 
     for (idx, url) in candidates.iter().enumerate() {
@@ -327,7 +325,7 @@ fn fetch_and_cache_icon(
         let Some((w, h, rgba, backdrop)) = decode_and_normalize(&bytes) else {
             continue;
         };
-        // Skip tiny 16px generic placeholder icons when we still have a higher-res fallback.
+        // Skip a tiny touch icon: favicon.ico may hold a larger one.
         if idx == 0 && w.max(h) < 32 {
             continue;
         }
