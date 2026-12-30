@@ -8,11 +8,33 @@ pub mod onboarding;
 pub mod sidebar;
 
 use cupertino_kit::{
-    CupertinoCxExt, Theme, full_size_window, toast_capsule, window_controls_bar,
+    CupertinoCxExt, Theme, toast_capsule,
 };
 use rune::{Color, Cx, El, el, row};
 
 use crate::state::{PasswordsApp, Screen};
+
+/// Top of a column: macOS draws its own traffic lights over the content.
+#[cfg(target_os = "macos")]
+fn window_top(cx: &Cx<PasswordsApp>, focused: bool, t: Theme) -> El {
+    cupertino_kit::window_controls_bar(cx, focused, t)
+}
+
+/// Elsewhere the desktop frames the window, so only a little air is needed.
+#[cfg(not(target_os = "macos"))]
+fn window_top(_cx: &Cx<PasswordsApp>, _focused: bool, _t: Theme) -> El {
+    el().w_full().h(10.0)
+}
+
+#[cfg(target_os = "macos")]
+fn window_frame(cx: &Cx<PasswordsApp>, root: El, t: Theme) -> El {
+    cupertino_kit::full_size_window(cx, root, t)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn window_frame(_cx: &Cx<PasswordsApp>, root: El, _t: Theme) -> El {
+    root
+}
 
 pub fn view(s: &PasswordsApp, cx: &mut Cx<PasswordsApp>) -> El {
     let zoom = cx.apply_system_scale();
@@ -64,7 +86,7 @@ pub fn view(s: &PasswordsApp, cx: &mut Cx<PasswordsApp>) -> El {
             root = root
                 .child(onboarding::loading_view(t))
                 .child(
-                    window_controls_bar(cx, focused, t)
+                    window_top(cx, focused, t)
                         .pin(Some(0.0), Some(0.0), Some(0.0), None),
                 );
         }
@@ -72,7 +94,7 @@ pub fn view(s: &PasswordsApp, cx: &mut Cx<PasswordsApp>) -> El {
             root = root
                 .child(onboarding::onboarding_view(s, t))
                 .child(
-                    window_controls_bar(cx, focused, t)
+                    window_top(cx, focused, t)
                         .pin(Some(0.0), Some(0.0), Some(0.0), None),
                 );
         }
@@ -80,7 +102,7 @@ pub fn view(s: &PasswordsApp, cx: &mut Cx<PasswordsApp>) -> El {
             root = root
                 .child(onboarding::lock_view(s, t))
                 .child(
-                    window_controls_bar(cx, focused, t)
+                    window_top(cx, focused, t)
                         .pin(Some(0.0), Some(0.0), Some(0.0), None),
                 );
         }
@@ -88,7 +110,7 @@ pub fn view(s: &PasswordsApp, cx: &mut Cx<PasswordsApp>) -> El {
             root = root
                 .child(onboarding::daemon_error_view(err, t))
                 .child(
-                    window_controls_bar(cx, focused, t)
+                    window_top(cx, focused, t)
                         .pin(Some(0.0), Some(0.0), Some(0.0), None),
                 );
         }
@@ -106,7 +128,7 @@ pub fn view(s: &PasswordsApp, cx: &mut Cx<PasswordsApp>) -> El {
                 columns = columns.child(sidebar::view(
                     s,
                     sb_w,
-                    window_controls_bar(cx, focused, t),
+                    window_top(cx, focused, t),
                     t,
                 ));
             }
@@ -114,7 +136,7 @@ pub fn view(s: &PasswordsApp, cx: &mut Cx<PasswordsApp>) -> El {
                 .child(list::view(
                     s,
                     list_w,
-                    (!show_sidebar).then(|| window_controls_bar(cx, focused, t)),
+                    (!show_sidebar).then(|| window_top(cx, focused, t)),
                     t,
                 ))
                 .child(detail::view(s, t));
@@ -144,7 +166,7 @@ pub fn view(s: &PasswordsApp, cx: &mut Cx<PasswordsApp>) -> El {
         );
     }
 
-    full_size_window(cx, root, t)
+    window_frame(cx, root, t)
 }
 
 #[cfg(test)]

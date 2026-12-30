@@ -6,7 +6,7 @@ mod model;
 mod state;
 mod ui;
 
-use cupertino_kit::{Appearance, CupertinoAppExt, full_size_titlebar, theme};
+use cupertino_kit::{Appearance, CupertinoAppExt, theme};
 use rune::{App, AppSpec, Key, KeyEvent, Tx, WindowPlacement};
 
 use model::Category;
@@ -75,7 +75,6 @@ fn main() {
     let mut app = App::new(spec)
         .cupertino_low_power()
         .transparent(true)
-        .titlebar(full_size_titlebar(44.0))
         .color_scheme(initial_scheme)
         .on_placement(on_placement)
         .on_focus(PasswordsApp::set_focus)
@@ -83,6 +82,13 @@ fn main() {
         .on_rest(PasswordsApp::on_rest)
         .on_close(PasswordsApp::flush_prefs)
         .on_quit(PasswordsApp::flush_prefs);
+
+    // Only macOS uses a full-size titlebar. Elsewhere the window keeps the
+    // frame and buttons of the desktop.
+    #[cfg(target_os = "macos")]
+    {
+        app = app.titlebar(cupertino_kit::full_size_titlebar(44.0));
+    }
 
     if let Some(p) = placement {
         app = app.window_placement(p);
